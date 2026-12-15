@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PROJECT_ID: heart-disease-mlops-510711
+  PROJECT_ID: heart-disease-mlops-2026
   REGION: asia-south1
   SERVICE: heart-disease
   JOB: drift-check

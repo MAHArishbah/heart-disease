@@ -14,7 +14,7 @@ conditions:
           perSeriesAligner: ALIGN_RATE
 
 notificationChannels:
-  - projects/heart-disease-mlops-510711/notificationChannels/2641778709027823063
+  - projects/heart-disease-mlops-2026/notificationChannels/3605362725460882816
 documentation:
   mimeType: text/markdown
   content: |

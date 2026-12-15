@@ -18,12 +18,12 @@ permissions:
   id-token: write
 
 env:
-  PROJECT_ID: heart-disease-mlops-510711
+  PROJECT_ID: heart-disease-mlops-2026
   REGION: asia-south1
   SERVICE: heart-disease-ui
   API_SERVICE: heart-disease
   REPO: ml-images
-  UI_SA: sa-ui-app@heart-disease-mlops-510711.iam.gserviceaccount.com
+  UI_SA: sa-ui-app@heart-disease-mlops-2026.iam.gserviceaccount.com
 
 jobs:
   deploy:

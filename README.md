@@ -192,7 +192,7 @@ requirements.txt               everything: train, serve, DVC, MLflow, notebooks,
 requirements-serve.txt         fully pinned serving-only deps (used by the Dockerfile)
 pyproject.toml                 package metadata; pytest config (pythonpath = src, tests)
 ui/                            Streamlit app, its Dockerfile and requirements
-ops/                           log-based latency metric and the 5xx alert policy (gcloud configs)
+ops/                           log-based latency metric, 5xx alert policy, and Cloud Monitoring dashboard JSON
 docs/monitoring.md             logs, BigQuery, metrics, alert, drift job and dashboard, with the commands that built them
 scripts/simulateTraffic.py     sends happy, sparse, invalid and batch traffic to a running API and checks the responses
 .github/workflows/ci.yml       PR checks: dvc pull + repro, tests, AUC guard, CML report
@@ -295,13 +295,22 @@ When it is set, each run goes to the experiment `heart-disease`, named `logreg-e
 After a version has been reviewed, it is promoted by hand: the `@champion` alias is moved to that version in MLflow.
 Release images are built from the `@champion` version (section 9).
 
-**Access.** The tracking server is private and has no public endpoint.
-Reach it through an SSH tunnel to the server (ask the project owner for the host and port), then point `MLFLOW_TRACKING_URI` at the local end of the tunnel:
+**Hosting.** The tracking server runs on a private Compute Engine VM (`mlflow-server`, `asia-south1-a`, `e2-small`) under systemd (`mlflow.service`, bound to `127.0.0.1:5000` with `--workers 1`). Metadata and the model registry live in local PostgreSQL (`mlflowdb`), and artifacts are stored in GCS (`gs://<project-id>-mlflow`, proxied through `--serve-artifacts` using `sa-mlflow`). The VM is stopped when not in use; CI and Cloud Run do not depend on it.
+
+**Access.** The server has no public endpoint. Start the VM if stopped, open an SSH tunnel to `127.0.0.1:5000`, and point `MLFLOW_TRACKING_URI` at the local end:
 
 ```bash
-# WSL, repo root, with the SSH tunnel open in another terminal
-export MLFLOW_TRACKING_URI=http://localhost:<local-port>
-dvc repro --force evaluate      # re-run evaluate so it logs a run
+# WSL, repo root
+gcloud compute instances start mlflow-server --zone=asia-south1-a --project=$PROJECT_ID
+gcloud compute ssh mlflow-server --zone=asia-south1-a --project=$PROJECT_ID \
+  -- -f -N -L 5000:127.0.0.1:5000
+
+export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+dvc repro --force evaluate      # re-run evaluate so it logs a run to http://localhost:5000
+
+# When finished, close the tunnel and stop the VM
+pkill -f "5000:127.0.0.1:5000"
+gcloud compute instances stop mlflow-server --zone=asia-south1-a --project=$PROJECT_ID
 ```
 
 ---
@@ -456,6 +465,13 @@ curl -s localhost:8080/health
 
 [docs/monitoring.md](docs/monitoring.md) has every log line, query, metric, policy and job, the commands that created them, and a worked incident walk-through.
 
+**Prediction store (BigQuery).** Every scored patient from `/predict`, `/predict_batch` and `/explain` is streamed to `<project-id>.serving.predictions` (`asia-south1`, schema: `request_id`, `client`, `ts`, `model_version`, `probability`, `flag`, `features` JSON). `sa-serving` has `bigquery.dataEditor` on the table to write rows; `sa-trainer` has `bigquery.dataViewer` on the table and `bigquery.jobUser` on the project for the weekly `drift-check` job. Quick volume check:
+
+```bash
+bq query --use_legacy_sql=false \
+  'SELECT IFNULL(client, "unknown") AS client, COUNT(*) AS n FROM `'$PROJECT_ID'.serving.predictions` GROUP BY client'
+```
+
 `scripts/simulateTraffic.py` exercises a running API with real patients, sparse payloads, invalid payloads and batches, checks each response code and header, and tags its traffic `x-client: sim`.
 
 **The UI (`ui/streamlit_app.py`).** A form of the ten clinical inputs, with "not measured" options that send `null`. Scoring calls `/explain` on the private API with an ID token minted for the UI's service account (`sa-ui-app`, whose only role is `run.invoker` on the API). It shows:
@@ -524,7 +540,7 @@ Its one significant win (test log loss 0.392 vs 0.416) disappeared once `chol`/`
 
 Each item is the next action, followed by where things stand today. They are in rough priority order.
 
-Done since the last revision of this list: automated API and UI deploys with rollback (section 9), `/metrics`, the 5xx alert, the weekly drift job, the dashboard (section 10), explanations and per-sex evaluation.
+Done since the last revision of this list: automated API and UI deploys with rollback (section 9), `/metrics`, the 5xx alert, the weekly drift job, the dashboard (section 10), explanations, per-sex evaluation, and the MLflow access runbook (section 6).
 
 **1. Release**
 1. **Script the registry build for manual releases.** Run it from a developer machine with the SSH tunnel open. It resolves `heart-disease-logreg@champion`, downloads `model.joblib` and `feature_spec.json` into `build/model/`, writes `build/model/VERSION`, and builds `<sha>-m<version>`.
@@ -544,11 +560,9 @@ Done since the last revision of this list: automated API and UI deploys with rol
    *Today:* cost is bounded only by Cloud Run's max-instances (UI 2, API 4).
 7. **Make the drift filter configurable** (`DRIFT_EXCLUDE_CLIENTS`), so a production deployment includes UI traffic while the public demo excludes it.
    *Today:* `client = 'ui'` is excluded in code.
-8. **Write a short MLflow access runbook** for opening the SSH tunnel and setting `MLFLOW_TRACKING_URI`.
-   *Today:* the host and port are not documented in the repo.
 
 **3. Model and housekeeping**
 
-9. **Investigate the recall gap for women** (0.846 vs 0.985 OOF). Options include a sex-specific threshold, which is a policy decision, not a modelling detail; with 48 women in the test split, any change needs more data to validate.
+8. **Investigate the recall gap for women** (0.846 vs 0.985 OOF). Options include a sex-specific threshold, which is a policy decision, not a modelling detail; with 48 women in the test split, any change needs more data to validate.
    *Today:* measured and reported on every run; no mitigation.
 
