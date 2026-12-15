@@ -1,4 +1,4 @@
 [core]
     remote = storage
 ['remote "storage"']
-    url = gs://heart-disease-mlops-510711-dvc/heart-disease
+    url = gs://heart-disease-mlops-2026-dvc/heart-disease
